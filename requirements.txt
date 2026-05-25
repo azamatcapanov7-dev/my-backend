@@ -9,3 +9,6 @@ Jinja2==3.1.6
 MarkupSafe==3.0.3
 PyJWT==2.13.0
 Werkzeug==3.1.8
+aiogram==3.22.0
+aiohttp==3.12.15
+python-dotenv==1.1.1
