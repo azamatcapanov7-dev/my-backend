@@ -37,10 +37,10 @@ async def start_handler(message: Message) -> None:
     await message.answer(
         "🚀 Crypto Alert Bot\n\n"
         "Команды:\n"
-        "/price BTCUSDT — цена монеты\n"
+        "/price BTCUSDT — подробная цена монеты\n"
         "/markets — популярные монеты Bybit\n"
-        "/top — топ по росту за 24ч\n"
-        "/recommend — идеи для наблюдения"
+        "/top — топ роста за 24ч\n"
+        "/recommend — watchlist для наблюдения"
     )
 
 
@@ -51,12 +51,12 @@ async def help_handler(message: Message) -> None:
         "/start — запустить бота\n"
         "/help — список команд\n"
         "/ping — проверить работу бота\n"
-        "/price BTCUSDT — цена монеты\n"
+        "/price BTCUSDT — подробная цена монеты\n"
         "/markets — список популярных монет\n"
         "/markets all — первые 50 пар Bybit\n"
         "/top — топ монет по росту за 24ч\n"
         "/recommend — монеты для наблюдения\n\n"
-        "⚠️ Это не финансовый совет. Всегда проверяй риски сам."
+        "⚠️ Это не финансовый совет. Всегда проверяй график, риск и объём сам."
     )
 
 
@@ -107,11 +107,117 @@ def to_float(value: str | None) -> float:
         return 0.0
 
 
-def format_ticker_line(ticker: dict) -> str:
+def format_price(value: str | None) -> str:
+    number = to_float(value)
+
+    if number >= 1000:
+        return f"{number:,.2f}"
+    if number >= 1:
+        return f"{number:,.4f}"
+    if number > 0:
+        return f"{number:.8f}".rstrip("0").rstrip(".")
+    return "N/A"
+
+
+def format_percent(value: str | None) -> str:
+    percent = to_float(value) * 100
+    sign = "+" if percent > 0 else ""
+    return f"{sign}{percent:.2f}%"
+
+
+def format_volume(value: str | None) -> str:
+    number = to_float(value)
+
+    if number >= 1_000_000_000:
+        return f"{number / 1_000_000_000:.2f}B"
+    if number >= 1_000_000:
+        return f"{number / 1_000_000:.2f}M"
+    if number >= 1_000:
+        return f"{number / 1_000:.2f}K"
+    return f"{number:.2f}"
+
+
+def get_market_state(change: float) -> tuple[str, str]:
+    if change >= 10:
+        return "🟢 Сильный импульс", "⚠️ Возможен перегрев после резкого роста"
+    if change >= 3:
+        return "🟢 Покупатели активны", "⚠️ Не входить без проверки графика"
+    if change > 0:
+        return "🟡 Умеренный рост", "⚠️ Нужен объём и подтверждение движения"
+    if change <= -5:
+        return "🔴 Давление продавцов", "⚠️ Возможен дальнейший откат"
+    return "🔴 Слабость рынка", "⚠️ Лучше дождаться признаков разворота"
+
+
+def format_price_report(ticker: dict) -> str:
     symbol = ticker.get("symbol", "N/A")
-    price = ticker.get("lastPrice", "N/A")
-    change = ticker.get("price24hPcnt", "N/A")
-    return f"{symbol}: {price} USDT | 24h: {change}"
+    price = format_price(ticker.get("lastPrice"))
+    change_raw = to_float(ticker.get("price24hPcnt")) * 100
+    change = format_percent(ticker.get("price24hPcnt"))
+    high = format_price(ticker.get("highPrice24h"))
+    low = format_price(ticker.get("lowPrice24h"))
+    turnover = format_volume(ticker.get("turnover24h"))
+    volume = format_volume(ticker.get("volume24h"))
+    state, risk = get_market_state(change_raw)
+
+    return (
+        f"📊 {symbol} | Bybit Spot\n\n"
+        f"Цена сейчас:\n"
+        f"💵 {price} USDT\n\n"
+        f"Движение:\n"
+        f"📈 24ч: {change}\n"
+        f"🔺 High 24ч: {high}\n"
+        f"🔻 Low 24ч: {low}\n\n"
+        f"Активность:\n"
+        f"💸 Оборот 24ч: {turnover} USDT\n"
+        f"📦 Объём 24ч: {volume}\n\n"
+        f"Состояние:\n"
+        f"{state}\n"
+        f"{risk}\n\n"
+        f"Команды:\n"
+        f"/top — кто растёт\n"
+        f"/recommend — идеи для наблюдения"
+    )
+
+
+def format_short_card(index: int, ticker: dict) -> str:
+    symbol = ticker.get("symbol", "N/A")
+    price = format_price(ticker.get("lastPrice"))
+    change = format_percent(ticker.get("price24hPcnt"))
+    turnover = format_volume(ticker.get("turnover24h"))
+    change_number = to_float(ticker.get("price24hPcnt"))
+    emoji = "🟢" if change_number > 0 else "🔴"
+
+    return (
+        f"{emoji} {index}. {symbol}\n"
+        f"💵 {price} USDT\n"
+        f"📈 24ч: {change}\n"
+        f"💸 Оборот: {turnover} USDT"
+    )
+
+
+def format_recommend_card(index: int, ticker: dict) -> str:
+    symbol = ticker.get("symbol", "N/A")
+    price = format_price(ticker.get("lastPrice"))
+    change_raw = to_float(ticker.get("price24hPcnt")) * 100
+    change = format_percent(ticker.get("price24hPcnt"))
+    turnover = format_volume(ticker.get("turnover24h"))
+    high = format_price(ticker.get("highPrice24h"))
+    low = format_price(ticker.get("lowPrice24h"))
+    state, risk = get_market_state(change_raw)
+
+    return (
+        f"🎯 {index}. {symbol}\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"💵 Цена: {price} USDT\n"
+        f"📈 24ч: {change}\n"
+        f"🔺 High: {high}\n"
+        f"🔻 Low: {low}\n"
+        f"💸 Оборот: {turnover} USDT\n\n"
+        f"Оценка:\n"
+        f"{state}\n"
+        f"{risk}"
+    )
 
 
 @dp.message(Command("price"))
@@ -134,18 +240,7 @@ async def price_handler(message: Message) -> None:
         await message.answer("Монета не найдена")
         return
 
-    last_price = ticker.get("lastPrice", "N/A")
-    price_24h = ticker.get("price24hPcnt", "N/A")
-    high_price = ticker.get("highPrice24h", "N/A")
-    low_price = ticker.get("lowPrice24h", "N/A")
-
-    await message.answer(
-        f"💰 {symbol}\n"
-        f"Цена: {last_price} USDT\n"
-        f"24h change: {price_24h}\n"
-        f"24h high: {high_price}\n"
-        f"24h low: {low_price}"
-    )
+    await message.answer(format_price_report(ticker))
 
 
 @dp.message(Command("markets"))
@@ -164,12 +259,13 @@ async def markets_handler(message: Message) -> None:
 
     if len(parts) > 1 and parts[1].lower() == "all":
         symbols = [ticker.get("symbol", "N/A") for ticker in tickers[:50]]
-        await message.answer("🪙 Первые 50 пар Bybit:\n\n" + "\n".join(symbols))
+        await message.answer("🪙 Первые 50 пар Bybit Spot:\n\n" + "\n".join(symbols))
         return
 
     popular = [ticker for ticker in tickers if ticker.get("symbol") in TOP_SYMBOLS]
-    lines = [format_ticker_line(ticker) for ticker in popular]
-    await message.answer("🪙 Популярные монеты:\n\n" + "\n".join(lines))
+    popular.sort(key=lambda item: TOP_SYMBOLS.index(item.get("symbol")))
+    lines = [format_short_card(index, ticker) for index, ticker in enumerate(popular, start=1)]
+    await message.answer("🪙 Популярные монеты | Bybit Spot\n\n" + "\n\n".join(lines))
 
 
 @dp.message(Command("top"))
@@ -181,14 +277,18 @@ async def top_handler(message: Message) -> None:
         return
 
     usdt_tickers = [ticker for ticker in tickers if ticker.get("symbol", "").endswith("USDT")]
-    top = sorted(usdt_tickers, key=lambda item: to_float(item.get("price24hPcnt")), reverse=True)[:10]
+    top = sorted(usdt_tickers, key=lambda item: to_float(item.get("price24hPcnt")), reverse=True)[:7]
 
     if not top:
         await message.answer("Монеты не найдены")
         return
 
-    lines = [f"{index}. {format_ticker_line(ticker)}" for index, ticker in enumerate(top, start=1)]
-    await message.answer("🚀 Топ роста за 24ч:\n\n" + "\n".join(lines))
+    lines = [format_short_card(index, ticker) for index, ticker in enumerate(top, start=1)]
+    await message.answer(
+        "🚀 TOP GAINERS | 24H\n\n"
+        + "\n\n".join(lines)
+        + "\n\n⚠️ Не финсовет. Проверяй график, ликвидность и риск."
+    )
 
 
 @dp.message(Command("recommend"))
@@ -210,20 +310,18 @@ async def recommend_handler(message: Message) -> None:
             candidates.append((ticker, change, turnover))
 
     candidates.sort(key=lambda item: (item[1], item[2]), reverse=True)
-    selected = candidates[:7]
+    selected = [item[0] for item in candidates[:5]]
 
     if not selected:
         await message.answer("Сейчас нет понятных идей для наблюдения")
         return
 
-    lines = []
-    for index, (ticker, _change, turnover) in enumerate(selected, start=1):
-        lines.append(f"{index}. {format_ticker_line(ticker)} | turnover: {turnover:.0f}")
-
+    lines = [format_recommend_card(index, ticker) for index, ticker in enumerate(selected, start=1)]
     await message.answer(
-        "👀 Монеты для наблюдения:\n\n"
-        + "\n".join(lines)
-        + "\n\n⚠️ Это не финансовый совет. Команда показывает монеты с ростом и объёмом, но не гарантирует прибыль."
+        "🎯 Watchlist на сейчас\n\n"
+        "Авто-фильтр ищет монеты с ростом, объёмом и активностью на Bybit Spot.\n\n"
+        + "\n\n".join(lines)
+        + "\n\n⚠️ Это не финансовый совет. Бот не гарантирует рост. Перед входом проверь график, новости и риск-менеджмент."
     )
 
 
