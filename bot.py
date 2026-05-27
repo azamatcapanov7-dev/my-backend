@@ -8,12 +8,14 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.filters import Command
 from aiogram.types import Message
+from openai import AsyncOpenAI
 
 
 load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 PROXY_URL = os.getenv("PROXY_URL")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 BYBIT_TICKERS_URL = "https://api.bybit.com/v5/market/tickers"
 
 TOP_SYMBOLS = [
@@ -29,6 +31,8 @@ TOP_SYMBOLS = [
     "LINKUSDT",
 ]
 
+ai_client = AsyncOpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
+
 dp = Dispatcher()
 
 
@@ -40,7 +44,8 @@ async def start_handler(message: Message) -> None:
         "/price BTCUSDT — подробная цена монеты\n"
         "/markets — популярные монеты Bybit\n"
         "/top — топ роста за 24ч\n"
-        "/recommend — watchlist для наблюдения"
+        "/recommend — watchlist для наблюдения\n"
+        "/ask вопрос — AI помощник"
     )
 
 
@@ -55,7 +60,9 @@ async def help_handler(message: Message) -> None:
         "/markets — список популярных монет\n"
         "/markets all — первые 50 пар Bybit\n"
         "/top — топ монет по росту за 24ч\n"
-        "/recommend — монеты для наблюдения\n\n"
+        "/recommend — монеты для наблюдения\n"
+        "/ai — как пользоваться AI помощником\n"
+        "/ask вопрос — спросить AI помощника\n\n"
         "⚠️ Это не финансовый совет. Всегда проверяй график, риск и объём сам."
     )
 
@@ -63,6 +70,65 @@ async def help_handler(message: Message) -> None:
 @dp.message(Command("ping"))
 async def ping_handler(message: Message) -> None:
     await message.answer("pong ✅")
+
+
+@dp.message(Command("ai"))
+async def ai_info_handler(message: Message) -> None:
+    await message.answer(
+        "🤖 AI Crypto Assistant\n\n"
+        "Я могу объяснять крипто-термины, помогать читать рынок и подсказывать, на что обратить внимание.\n\n"
+        "Примеры:\n"
+        "/ask что значит 24h change?\n"
+        "/ask как оценить монету перед покупкой?\n"
+        "/ask почему BTC может падать?\n\n"
+        "⚠️ Я не даю гарантии прибыли и не заменяю твой анализ."
+    )
+
+
+async def ask_ai(question: str) -> str:
+    if not ai_client:
+        return "AI помощник пока не настроен. Добавь OPENAI_API_KEY в .env"
+
+    response = await ai_client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "Ты AI помощник внутри Telegram-бота для криптовалют. "
+                    "Отвечай по-русски, просто, структурировано и полезно. "
+                    "Не обещай прибыль, не говори что монета точно вырастет. "
+                    "Всегда напоминай, что это не финансовый совет. "
+                    "Если пользователь просит что купить, дай критерии анализа и риски, а не гарантию."
+                ),
+            },
+            {"role": "user", "content": question},
+        ],
+        temperature=0.4,
+        max_tokens=500,
+    )
+
+    return response.choices[0].message.content or "Не получилось получить ответ от AI."
+
+
+@dp.message(Command("ask"))
+async def ask_handler(message: Message) -> None:
+    parts = message.text.split(maxsplit=1) if message.text else []
+
+    if len(parts) < 2:
+        await message.answer("Использование: /ask твой вопрос")
+        return
+
+    question = parts[1].strip()
+    await message.answer("🤖 Думаю над ответом...")
+
+    try:
+        answer = await ask_ai(question)
+    except Exception:
+        await message.answer("Ошибка AI помощника, попробуйте позже")
+        return
+
+    await message.answer("🤖 AI Crypto Assistant\n\n" + answer)
 
 
 async def fetch_tickers() -> list[dict]:
