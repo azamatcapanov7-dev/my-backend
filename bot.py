@@ -36,35 +36,35 @@ ai_client = AsyncOpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 dp = Dispatcher()
 
 
+COMMANDS_TEXT = (
+    "🚀 Crypto Alert Bot\n\n"
+    "📊 Рынок:\n"
+    "/price BTCUSDT — подробная цена монеты\n"
+    "/markets — популярные монеты Bybit\n"
+    "/markets all — первые 50 пар Bybit\n"
+    "/top — топ роста за 24ч\n"
+    "/recommend — watchlist для наблюдения\n\n"
+    "🧠 Помощь клиенту:\n"
+    "/advice BTCUSDT — общий разбор монеты\n"
+    "/check BTCUSDT — чеклист перед входом\n"
+    "/buy BTCUSDT — что проверить перед покупкой\n"
+    "/sell BTCUSDT — что проверить перед продажей\n"
+    "/portfolio — правила портфеля и риска\n\n"
+    "🤖 AI:\n"
+    "/ai — как пользоваться AI помощником\n"
+    "/ask вопрос — спросить AI\n\n"
+    "⚠️ Бот не даёт финансовых гарантий. Всегда проверяй график, новости и риск."
+)
+
+
 @dp.message(Command("start"))
 async def start_handler(message: Message) -> None:
-    await message.answer(
-        "🚀 Crypto Alert Bot\n\n"
-        "Команды:\n"
-        "/price BTCUSDT — подробная цена монеты\n"
-        "/markets — популярные монеты Bybit\n"
-        "/top — топ роста за 24ч\n"
-        "/recommend — watchlist для наблюдения\n"
-        "/ask вопрос — AI помощник"
-    )
+    await message.answer(COMMANDS_TEXT)
 
 
 @dp.message(Command("help"))
 async def help_handler(message: Message) -> None:
-    await message.answer(
-        "📌 Команды:\n\n"
-        "/start — запустить бота\n"
-        "/help — список команд\n"
-        "/ping — проверить работу бота\n"
-        "/price BTCUSDT — подробная цена монеты\n"
-        "/markets — список популярных монет\n"
-        "/markets all — первые 50 пар Bybit\n"
-        "/top — топ монет по росту за 24ч\n"
-        "/recommend — монеты для наблюдения\n"
-        "/ai — как пользоваться AI помощником\n"
-        "/ask вопрос — спросить AI помощника\n\n"
-        "⚠️ Это не финансовый совет. Всегда проверяй график, риск и объём сам."
-    )
+    await message.answer(COMMANDS_TEXT)
 
 
 @dp.message(Command("ping"))
@@ -124,7 +124,8 @@ async def ask_handler(message: Message) -> None:
 
     try:
         answer = await ask_ai(question)
-    except Exception:
+    except Exception as e:
+        print(f"AI error: {e}")
         await message.answer("Ошибка AI помощника, попробуйте позже")
         return
 
@@ -215,6 +216,18 @@ def get_market_state(change: float) -> tuple[str, str]:
     return "🔴 Слабость рынка", "⚠️ Лучше дождаться признаков разворота"
 
 
+def get_simple_decision(change: float, turnover: float) -> tuple[str, str]:
+    if change >= 10:
+        return "🔥 Монета уже сильно выросла", "Не гнаться за ценой. Ждать откат или подтверждение продолжения."
+    if 3 <= change < 10 and turnover > 1_000_000:
+        return "🟢 Есть активность покупателей", "Можно наблюдать, но входить только после проверки графика и риска."
+    if 0 < change < 3 and turnover > 1_000_000:
+        return "🟡 Умеренный рост", "Подходит для наблюдения, но нужен объём и подтверждение импульса."
+    if change <= -5:
+        return "🔴 Сильное давление продавцов", "Покупка опасна без признаков разворота."
+    return "⚪ Сигнал слабый", "Лучше подождать более понятной ситуации."
+
+
 def format_price_report(ticker: dict) -> str:
     symbol = ticker.get("symbol", "N/A")
     price = format_price(ticker.get("lastPrice"))
@@ -241,8 +254,10 @@ def format_price_report(ticker: dict) -> str:
         f"{state}\n"
         f"{risk}\n\n"
         f"Команды:\n"
-        f"/top — кто растёт\n"
-        f"/recommend — идеи для наблюдения"
+        f"/advice {symbol} — разбор\n"
+        f"/check {symbol} — чеклист\n"
+        f"/buy {symbol} — перед покупкой\n"
+        f"/sell {symbol} — перед продажей"
     )
 
 
@@ -286,13 +301,12 @@ def format_recommend_card(index: int, ticker: dict) -> str:
     )
 
 
-@dp.message(Command("price"))
-async def price_handler(message: Message) -> None:
+async def get_ticker_or_answer(message: Message, command_name: str) -> dict | None:
     parts = message.text.split() if message.text else []
 
     if len(parts) != 2:
-        await message.answer("Использование: /price BTCUSDT")
-        return
+        await message.answer(f"Использование: /{command_name} BTCUSDT")
+        return None
 
     symbol = parts[1].upper()
 
@@ -300,13 +314,169 @@ async def price_handler(message: Message) -> None:
         ticker = await fetch_price(symbol)
     except (aiohttp.ClientError, asyncio.TimeoutError):
         await message.answer("Ошибка соединения с API, попробуйте позже")
-        return
+        return None
 
     if ticker is None:
         await message.answer("Монета не найдена")
+        return None
+
+    return ticker
+
+
+@dp.message(Command("price"))
+async def price_handler(message: Message) -> None:
+    ticker = await get_ticker_or_answer(message, "price")
+    if ticker is None:
         return
 
     await message.answer(format_price_report(ticker))
+
+
+@dp.message(Command("advice"))
+async def advice_handler(message: Message) -> None:
+    ticker = await get_ticker_or_answer(message, "advice")
+    if ticker is None:
+        return
+
+    symbol = ticker.get("symbol", "N/A")
+    price = format_price(ticker.get("lastPrice"))
+    change_raw = to_float(ticker.get("price24hPcnt")) * 100
+    change = format_percent(ticker.get("price24hPcnt"))
+    high = format_price(ticker.get("highPrice24h"))
+    low = format_price(ticker.get("lowPrice24h"))
+    turnover_raw = to_float(ticker.get("turnover24h"))
+    turnover = format_volume(ticker.get("turnover24h"))
+    state, risk = get_market_state(change_raw)
+    decision, action = get_simple_decision(change_raw, turnover_raw)
+
+    await message.answer(
+        f"🧠 Разбор {symbol} | Bybit Spot\n\n"
+        f"Цена:\n"
+        f"💵 {price} USDT\n\n"
+        f"Движение:\n"
+        f"📈 24ч: {change}\n"
+        f"🔺 High: {high}\n"
+        f"🔻 Low: {low}\n"
+        f"💸 Оборот: {turnover} USDT\n\n"
+        f"Состояние:\n"
+        f"{state}\n"
+        f"{risk}\n\n"
+        f"Вывод:\n"
+        f"{decision}\n"
+        f"{action}\n\n"
+        f"Что проверить:\n"
+        f"1. Тренд на графике\n"
+        f"2. Объём покупок/продаж\n"
+        f"3. Новости по монете\n"
+        f"4. Где будет стоп-лосс\n"
+        f"5. Сколько готов потерять, если сценарий не сработает\n\n"
+        f"⚠️ Не финансовый совет."
+    )
+
+
+@dp.message(Command("check"))
+async def check_handler(message: Message) -> None:
+    ticker = await get_ticker_or_answer(message, "check")
+    if ticker is None:
+        return
+
+    symbol = ticker.get("symbol", "N/A")
+    change = format_percent(ticker.get("price24hPcnt"))
+    turnover = format_volume(ticker.get("turnover24h"))
+
+    await message.answer(
+        f"✅ Чеклист перед входом | {symbol}\n\n"
+        f"Текущие данные:\n"
+        f"📈 24ч: {change}\n"
+        f"💸 Оборот: {turnover} USDT\n\n"
+        f"Перед покупкой ответь:\n"
+        f"☐ Понимаю, почему хочу войти\n"
+        f"☐ Проверил тренд, а не только рост за 24ч\n"
+        f"☐ Проверил объём и ликвидность\n"
+        f"☐ Понимаю, где отмена идеи\n"
+        f"☐ Заранее знаю, где буду выходить\n"
+        f"☐ Не захожу на весь депозит\n"
+        f"☐ Не покупаю на FOMO\n\n"
+        f"Если хотя бы 2 пункта не готовы — лучше не спешить."
+    )
+
+
+@dp.message(Command("buy"))
+async def buy_handler(message: Message) -> None:
+    ticker = await get_ticker_or_answer(message, "buy")
+    if ticker is None:
+        return
+
+    symbol = ticker.get("symbol", "N/A")
+    change_raw = to_float(ticker.get("price24hPcnt")) * 100
+    change = format_percent(ticker.get("price24hPcnt"))
+    turnover = format_volume(ticker.get("turnover24h"))
+    decision, action = get_simple_decision(change_raw, to_float(ticker.get("turnover24h")))
+
+    await message.answer(
+        f"🟢 Перед покупкой {symbol}\n\n"
+        f"Рынок сейчас:\n"
+        f"📈 24ч: {change}\n"
+        f"💸 Оборот: {turnover} USDT\n\n"
+        f"Оценка:\n"
+        f"{decision}\n"
+        f"{action}\n\n"
+        f"План входа:\n"
+        f"1. Не покупать одной кнопкой на весь депозит\n"
+        f"2. Разделить вход на 2–3 части\n"
+        f"3. Дождаться подтверждения на графике\n"
+        f"4. Заранее определить стоп-лосс\n"
+        f"5. Не входить, если рост уже слишком резкий\n\n"
+        f"⚠️ Это не команда покупать, а чеклист риска."
+    )
+
+
+@dp.message(Command("sell"))
+async def sell_handler(message: Message) -> None:
+    ticker = await get_ticker_or_answer(message, "sell")
+    if ticker is None:
+        return
+
+    symbol = ticker.get("symbol", "N/A")
+    price = format_price(ticker.get("lastPrice"))
+    change = format_percent(ticker.get("price24hPcnt"))
+    high = format_price(ticker.get("highPrice24h"))
+
+    await message.answer(
+        f"🔴 Перед продажей {symbol}\n\n"
+        f"Цена сейчас: {price} USDT\n"
+        f"📈 24ч: {change}\n"
+        f"🔺 High 24ч: {high}\n\n"
+        f"Что проверить:\n"
+        f"1. Ты продаёшь по плану или на эмоциях?\n"
+        f"2. Есть ли сильное сопротивление рядом?\n"
+        f"3. Монета уже дала резкий рост?\n"
+        f"4. Можно ли зафиксировать часть, а не всё сразу?\n"
+        f"5. Что будет, если цена пойдёт выше после продажи?\n\n"
+        f"Идея:\n"
+        f"Если есть прибыль — можно фиксировать частями. Если продажа из паники — лучше сначала пересмотреть план.\n\n"
+        f"⚠️ Не финансовый совет."
+    )
+
+
+@dp.message(Command("portfolio"))
+async def portfolio_handler(message: Message) -> None:
+    await message.answer(
+        "💼 Правила портфеля\n\n"
+        "Базовая логика для новичка:\n\n"
+        "1. Не держать весь депозит в одной монете.\n"
+        "2. Основу портфеля чаще делают из более крупных монет.\n"
+        "3. Рискованные монеты держать меньшей долей.\n"
+        "4. Всегда оставлять часть в USDT для возможностей.\n"
+        "5. Не усреднять падающую монету без плана.\n"
+        "6. Не входить в сделку без понимания выхода.\n\n"
+        "Пример структуры:\n"
+        "• 40–60% крупные монеты\n"
+        "• 20–30% средний риск\n"
+        "• 10–20% идеи/эксперименты\n"
+        "• 10–20% свободный USDT\n\n"
+        "⚠️ Это пример риск-менеджмента, не финансовая рекомендация."
+    )
 
 
 @dp.message(Command("markets"))
